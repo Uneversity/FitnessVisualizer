@@ -2,6 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { PoseLandmarker,  FilesetResolver } from "@mediapipe/tasks-vision";
+import RainLoader from "../components/neonblade-ui/rain-loader";
+import { fontVariables } from "../fonts";
+// Only the Badge's dot animation (.bdg-dot-pulse) is used, for the live-camera dot.
+import "../components/neonblade-ui/badge/badge.css";
+
+// Shared look for the solid, near-square buttons on this page (no outlines).
+const BUTTON = "rounded-sm px-6 py-3 text-sm font-semibold uppercase tracking-wider transition-colors";
+const DISABLED = "opacity-50 cursor-not-allowed";
 
 //useEffect: for running side effects after page is rendered alongside JSX components
 //useRef: for creating mutable references to DOM elements and other values that can change without causing a re-render.
@@ -22,12 +30,17 @@ export default function TrackerPage(){
     const [reps, setReps] = useState(0); 
 
     const [selectedExercise, setSelectedExercise] = useState("bicepCurl"); // for the UI
-    const selectedExerciseRef = useRef("bicepCurl");    
+    const selectedExerciseRef = useRef("bicepCurl");
+    
+    const repHistoryRef = useRef([]); // completed reps
+
+    const [feedback, setFeedback] = useState("No feedback yet. Start a new session and get to it.");
 
     const EXERCISES = {
         squat: {name: "Squat", points: [24, 26, 28], down: 90, up: 160},
-        bicepCurl: {name: "Bicep Curl", points: [12, 14, 16], down: 40, up: 160},
-        tricepExtension: {name: "Tricep Extension", points: [12, 14, 16], down: 90, up: 160}
+        bicepCurl: {name: "Bicep Curl", points: [12, 14, 16], pointsLeft: [11, 13, 15], down: 40, up: 160},
+        tricepExtension: {name: "Tricep Extension", points: [12, 14, 16], pointsLeft: [11, 13, 15], down: 90, up: 160},
+        //pullUp: {name: "Pullups", points: [12, 14, 16, 11, 13, 15], down: 100, up: 140}
     }
 
     async function initializePoseLandmarker() {
@@ -42,6 +55,9 @@ export default function TrackerPage(){
         }); 
     }
 
+    const lastReportedRef = useRef(0);
+    const frameCountRef = useRef(0);   //amount of frames counted so far this second
+    const [leftArm, setToLeft] = useState(false)
     function detectLoop() {
 
         const video = videoRef.current;
@@ -55,8 +71,9 @@ export default function TrackerPage(){
         }
 
         const ctx = canvas.getContext("2d");
-
-         // eslint-disable-next-line react-hooks/purity
+        
+        //This comment below it suppresses the inpurity error caused by perf.now being here
+        // eslint-disable-next-line react-hooks/purity
         const results = landmarker.detectForVideo(video, performance.now());
 
         canvas.width = video.videoWidth;
@@ -65,38 +82,37 @@ export default function TrackerPage(){
         if (results.landmarks && results.landmarks.length > 0) {
 
             const landmarks = results.landmarks[0];
-
             const exercise = EXERCISES[selectedExerciseRef.current];
-            const [aIndex, bIndex, cIndex] = exercise.points;
+            // squat has no pointsLeft (it's legs, not arms) — fall back to points so it
+            // isn't affected by the left/right arm toggle at all
+            const rightIndices = exercise.points;
+            const leftIndices = exercise.pointsLeft || exercise.points;
 
-            const a = landmarks[aIndex];
-            const b = landmarks[bIndex];
-            const c = landmarks[cIndex];
+            const [aIndex, bIndex, cIndex] = leftArm ? leftIndices : rightIndices;
 
-            const angle = getAngle(a, b, c);
+            const point1 = landmarks[aIndex];
+            const point2 = landmarks[bIndex];
+            const point3 = landmarks[cIndex];
+
+            const angle = getAngle(point1, point2, point3);
+            ///const angle2 = getAngle2(d, e, f);
+
 
             countRep(angle, exercise.down, exercise.up);
 
-            //ctx.fillStyle = "white";
-            //ctx.font = "48px sans-serif";
-            //ctx.fillText(countRef.current.toString(), 30, 60);
 
-            for (const point of landmarks .filter((_, index) => index > 10)) {
+            // the 3 joints this exercise cares about, everything else is "background"
+            const activePoints = new Set([aIndex, bIndex, cIndex]);
+            // a connection is "active" only if it links two of the three, and in the
+            // right order (a→b and b→c, the two segments that form the tracked angle)
+            const isActiveConnection = (start, end) =>
+                (start === aIndex && end === bIndex) ||
+                (start === bIndex && end === aIndex) ||
+                (start === bIndex && end === cIndex) ||
+                (start === cIndex && end === bIndex);
 
-                const px = point.x * canvas.width;
-                const py = point.y * canvas.height;
-                ctx.beginPath();
-                ctx.arc(px, py, 5, 0, 2 * Math.PI);
-                ctx.fillStyle = "lime";
-                ctx.fill();
-
-                // NEW: label it with its index
-                ctx.fillStyle = "yellow";
-                ctx.font = "16px sans-serif";
-                ctx.fillText(landmarks.indexOf(point).toString(), px + 8, py);
-            }
-
-            for (const connection of PoseLandmarker.POSE_CONNECTIONS .filter((_, index) => index > 9)) {
+            // Connections first so the dots sit on top of the lines 
+            for (const connection of PoseLandmarker.POSE_CONNECTIONS .filter((_, index) => index >= 0)) {
 
                 const startLandmark = landmarks[connection.start];
                 const endLandmark = landmarks[connection.end];
@@ -106,32 +122,96 @@ export default function TrackerPage(){
                 const x2 = endLandmark.x * canvas.width;
                 const y2 = endLandmark.y * canvas.height;
 
+                const active = isActiveConnection(connection.start, connection.end);
+
                 ctx.beginPath();
                 ctx.moveTo(x1, y1);
                 ctx.lineTo(x2, y2);
-                ctx.strokeStyle = "red";
-                ctx.lineWidth = 2;
+                ctx.globalAlpha = active ? 1 : 0.25;   // dim the rest of the skeleton
+                ctx.strokeStyle = active ? (stageRef.current === "down" ? "#adfab9" : "#4ade80") : "white";
+                ctx.lineWidth = active ? 5 : 2;
                 ctx.stroke();
             }
+
+            // Then the points
+            for (const point of landmarks .filter((_, index) => index >= 0)) {
+
+                const index = landmarks.indexOf(point);
+                const active = activePoints.has(index);
+
+                const px = point.x * canvas.width;
+                const py = point.y * canvas.height;
+
+                const anglepx = point2.x * canvas.width;
+                const anglepy = point2.y * canvas.height;
+
+                ctx.beginPath();
+                ctx.arc(px, py, active ? 9 : 5, 0, 2 * Math.PI);
+                ctx.globalAlpha = active ? 1 : 0.25;   // faint dots for the rest
+                ctx.fillStyle = active ? (stageRef.current === "down" ? "#adfab9" : "#4ade80") : "white";
+                ctx.fill();
+
+                
+                const anglePoint = point2;
+                // eslint-disable-next-line react-hooks/purity
+                const now = performance.now();
+
+                
+                //ctx.fillText(angle.toString(), 30, 60);
+
+                // only label the joints that matter, and keep them readable
+                if (active) {
+                    ctx.fillStyle = active ? (stageRef.current === "down" ? "#adfab9" : "#4ade80") : "white";
+                    ctx.font = "18px arial";
+
+
+                    if (anglePoint) {
+                        // the most recently completed rep (undefined before the first one)
+                        const lastRep = repHistoryRef.current.at(-1);
+
+                        ctx.fillText("Angle: " + Math.round(angle) + "°".toString(), 30 + anglepx, anglepy);
+                        if (lastRep) {
+
+                            ctx.fillText(
+                                (stageRef.current === "down" ? "Current rep: " + ((now - repStartRef.current) / 1000).toFixed(1) : "Last rep: " + (lastRep.repDuration / 1000).toFixed(1))  + "s",
+                                30 + anglepx,
+                                30 + anglepy
+                            );
+                        }
+                    }
+                    
+                    //ctx.fillText(index.toString(), px + 10, py); //This line added the nums for each point
+                }
+            }
+
+            ctx.globalAlpha = 1;   // reset so nothing else on the canvas is affected
         }
 
-        if (results.landmarks && results.landmarks.length > 0) {
-        const landmarks = results.landmarks[0];
+        frameCountRef.current += 1;
 
-        const rShoulder = landmarks[12];
-        const rElbow = landmarks[14];
-        const rWrist = landmarks[16];
+        // eslint-disable-next-line react-hooks/purity
+        const now2 = performance.now();
 
-        const angle = getAngle(rShoulder, rElbow, rWrist);
-
-        countRep(angle);
-
-        //ctx.fillStyle = "white";
-        //ctx.font = "48px sans-serif";
-        //ctx.fillText(countRef.current.toString(), 30, 60);
+        if (lastReportedRef.current === 0) {
+            lastReportedRef.current = now2;                     // first frame: just start the clock
+        } 
+        else if (now2 - lastReportedRef.current >= 1000) {
+            console.log(frameCountRef.current + " fps");        // frames in the last second = fps
+            frameCountRef.current = 0;                          // reset the tally
+            lastReportedRef.current = now2;                     // start a fresh window
         }
 
         rafRef.current = requestAnimationFrame(detectLoop);
+        
+    }
+
+    function switchArms() {
+        if (leftArm) {
+            setToLeft(false);
+        }
+        else if (!leftArm) {
+            setToLeft(true);
+        }
     }
 
     function getAngle(a, b, c) {
@@ -150,19 +230,41 @@ export default function TrackerPage(){
         return degrees;
     }
 
-    const repHistoryRef = useRef([]);   // completed reps
+    {/*function getAngle2(d, e, f) {
+            
+        const angleBC = Math.atan2(f.y - e.y, f.x - e.x);
+        const angleBA = Math.atan2(d.y - e.y, d.x - e.x);
+
+        let radians = angleBC - angleBA;
+
+        let degrees = Math.abs(radians * 180 / Math.PI);
+
+        if (degrees > 180) {
+            degrees = 360 - degrees;
+        }
+
+        return degrees;
+    }*/}
+
+    
+
+    
     const minAngleRef = useRef(180);  // running min for the CURRENT rep
     const maxAngleRef = useRef(0);    // running max for the CURRENT rep
     const repStartRef = useRef(null);
 
-    function countRep(angle, downThreshold, upThreshold) {
+    const fullRDString = useRef("");
 
-        repStartRef.current = performance.now();
+    function countRep(angle, downThreshold, upThreshold) {
 
         minAngleRef.current = Math.min(minAngleRef.current, angle);
         maxAngleRef.current = Math.max(maxAngleRef.current, angle);
 
         if (angle < downThreshold) {
+            // stamp the start ONCE, at the moment the rep begins its descent
+            if (stageRef.current === "up") {
+                repStartRef.current = performance.now();
+            }
             stageRef.current = "down";
         }
 
@@ -173,17 +275,25 @@ export default function TrackerPage(){
 
             const now = performance.now();
 
+            // THIS rep's duration, computed once, before repStartRef is cleared below
+            const repDuration = Math.round(now - repStartRef.current);
+
             repHistoryRef.current.push({
                 rep: countRef.current,
                 minAngle: Math.round(minAngleRef.current),
                 maxAngle: Math.round(maxAngleRef.current),
-                repDuration: Math.round(now - repStartRef.current)
-                // what else? see the gaps below
+                repDuration: repDuration / 1000
             });
 
-            // ??? something important is missing here
+            // reset the per-rep trackers for the next rep
             minAngleRef.current = 180;
             maxAngleRef.current = 0;
+            repStartRef.current = null;
+
+            // one line per rep, using only this rep's number
+            fullRDString.current += `Rep ${countRef.current} duration: ${(repDuration / 1000).toFixed(1)}s\n`;
+
+            setFeedback(fullRDString.current);
 
         }
     }
@@ -198,27 +308,43 @@ export default function TrackerPage(){
         stageRef.current = "up";           // reset the state machine to a clean "up" start
     }
 
+    const [isloading, setIsLoading] = useState(false);
+    const [cameraOn, setCameraOn] = useState(false);
     async function launchWebcam() {
 
-        // Request access to the webcam and set the video element's source to the webcam stream.
-        //GetUserMedia simply and only gives permission to access the webcam and starts the video feed
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        setFeedback("")
+        clearCanvas()
+        setIsLoading(true);
+        cancelAnimationFrame(rafRef.current);
 
-        videoRef.current.srcObject = stream;
-
-        videoRef.current.onloadeddata = () => {
-            detectLoop();
-        };
-
-        // Store the stream in a ref so we can stop it later when needed.
-        streamRef.current = stream;
+        if (streamRef.current) {
+            // Stop all tracks of the webcam stream to turn off the webcam.
+            streamRef.current.getTracks().forEach(track => track.stop());
+        }
+        if (videoRef.current) {
+            videoRef.current.srcObject = null;
+        }
+        //^^^stops webcam before starting it again
 
         resetSession()
         setAbleToSave(true);
         setTryAgain(false);
+        // Request access to the webcam and set the video element's source to the webcam stream.
+        //GetUserMedia simply and only gives permission to access the webcam and starts the video feed
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        setIsLoading(false);
+        setCameraOn(true);
 
+        videoRef.current.srcObject = stream;
+        videoRef.current.onloadeddata = () => {
+            detectLoop();
+        };
+        // Store the stream in a ref so we can stop it later when needed.
+        streamRef.current = stream;
+        fullRDString.current = ""
     }
 
+    const savedIdRef = useRef(null);
     async function saveWorkout() {
 
         if (countRef.current === 0) {
@@ -226,7 +352,7 @@ export default function TrackerPage(){
             return;
         }
         else {
-            await fetch("/api/workouts", {
+            const res = await fetch("/api/workouts", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -234,11 +360,31 @@ export default function TrackerPage(){
                     reps: countRef.current,
                 }),
             });
+
+            const saved = await res.json()
+            savedIdRef.current = saved.id
         }
 
     }
 
     async function stopWebcam() {
+        cancelAnimationFrame(rafRef.current);
+
+        if (streamRef.current) {
+            // Stop all tracks of the webcam stream to turn off the webcam.
+            streamRef.current.getTracks().forEach(track => track.stop());
+        }
+        if (videoRef.current) {
+            videoRef.current.srcObject = null;
+        }
+
+        await handleStop()
+
+        clearCanvas()
+        setCameraOn(false);
+    }
+
+    async function stopWebcam2() {
 
         cancelAnimationFrame(rafRef.current);
         
@@ -252,7 +398,12 @@ export default function TrackerPage(){
             videoRef.current.srcObject = null;
         }
 
-        await handleStop()
+        setIsPending(false);
+        setTryAgain(false);
+        setAbleToSave(false);
+        resetSession();
+        clearCanvas();
+        setCameraOn(false);
 
     }
 
@@ -267,10 +418,17 @@ export default function TrackerPage(){
 
     }
 
-    const [feedback, setFeedback] = useState("No feedback yet. Start a new session and get to it.");
+    function clearCanvas (){
+        const canvas = canvasRef.current;
+        const ctx = canvas.getContext("2d");
+        ctx.clearRect(0, 0, canvas.width, canvas.height)
+    }
+
+    //const [feedback, setFeedback] = useState("No feedback yet. Start a new session and get to it.");
     const [isPending, setIsPending] = useState(false);
     const [ableToSave, setAbleToSave] = useState(false);
     const [tryAgain, setTryAgain] = useState(false);
+    //const [loadingFeedback, setloadingFeedback] = useState(false);
     async function getFeedback() {
 
         try{
@@ -287,8 +445,11 @@ export default function TrackerPage(){
             
             console.log("Feedback received");
             const data = await res.json();
-            console.log("Sending notes");
-            setFeedback(data.notes);
+            console.log("Sending feedback");
+            
+            setFeedback(data.feedback + data.rating ?? data.notes);
+
+            await patchRatingandCategory(data.feedback, data.rating)
     
             if (res.ok) {
                 console.log("Coach Operational");
@@ -315,6 +476,12 @@ export default function TrackerPage(){
 
     async function handleStop() {
         setIsPending(true);
+            if (countRef.current === 0) {
+                setFeedback("No reps detected, nothing saved.");
+                setIsPending(false);
+                cancelAnimationFrame(rafRef.current);
+                return;
+            }
         await saveWorkout();
         await getFeedback();
         cancelAnimationFrame(rafRef.current);
@@ -322,8 +489,20 @@ export default function TrackerPage(){
 
     async function retryAnalysis() {
         setIsPending(true);
-        await getFeedback();   // re-ask the coach ONLY — no save, no camera teardown
+        await getFeedback();   // re-ask the coach ONLY, no save, no camera teardown
     }
+
+    async function patchRatingandCategory(feedback, rating){
+
+        await fetch(`/api/workouts/${savedIdRef.current}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                feedback: feedback,
+                rating: rating,
+            }),
+        });
+}
 
     //useEffect allows code to run after the component has rendered.
     useEffect(() => {
@@ -359,100 +538,156 @@ export default function TrackerPage(){
 
 
     return (
-    <main ref={mainRef} className="min-h-screen bg-zinc-950 px-4 py-10 text-zinc-200">
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-8">
+    <main
+        ref={mainRef}
+        className={`${fontVariables} min-h-screen bg-zinc-950 text-zinc-200`}
+        style={{ fontFamily: "var(--font-body)" }}
+    >
+        {/* Header, same treatment as the home hero */}
+        <header className="mx-auto w-full max-w-6xl px-6 pt-14 pb-10">
+            <p className="flex items-center gap-3 text-sm font-semibold uppercase tracking-[0.2em] text-green-400">
+                <span className="h-1 w-10 bg-green-400" />
+                {cameraOn ? "Live session" : "Ready when you are"}
+            </p>
+            <h1
+                className="mt-5 flex items-center gap-4 text-6xl font-extrabold uppercase leading-[0.9] tracking-tight text-zinc-50 sm:text-7xl"
+                style={{ fontFamily: "var(--font-display)" }}
+            >
+                Tracker
+                {/* Blinking dot while the camera is on */}
+                {cameraOn && (
+                    <span
+                        className="bdg-dot-pulse inline-block h-4 w-4 shrink-0 rounded-full bg-green-400 shadow-[0_0_12px_rgba(74,222,128,0.8)]"
+                        aria-label="Camera on"
+                        role="status"
+                    />
+                )}
+            </h1>
+            <p className="mt-5 max-w-xl text-lg leading-relaxed text-zinc-400">
+                Pick an exercise, start a new session, and reps are counted automatically.
+                Coach analysis is limited per day.
+            </p>
+        </header>
 
-            {/* Header */}
-                <header className="border-b border-zinc-800 pb-6">
-                    <h1 className="text-3xl font-bold tracking-tight text-green-400">Tracker</h1>
-                    <p className="mt-1 text-sm text-zinc-400">
-                        Pick an exercise, start a new session, and reps are counted automatically (Currently only right arm is supported, other limbs in the future).
-                    </p>
-                    <p className="mt-1 text-sm text-zinc-400">
-                        Limited amount of anaysis per day.
-                    </p>
-                </header>
-
-            {/* Exercise picker — segmented control */}
-                <section>
-                    <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-zinc-500">
-                        Exercise
-                    </h2>
-                    <div className="inline-flex flex-wrap gap-1 rounded-lg border border-zinc-800 bg-zinc-900 p-1">
+        {/* Controls: exercise on the left, session buttons on the right */}
+        <section className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-6 pb-10 lg:flex-row lg:items-end lg:justify-between">
+            <div>
+                <h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.2em] text-zinc-500">
+                    Exercise
+                    {selectedExercise !== "squat" && (
+                        <span className="text-green-400">{leftArm ? " · Left arm" : " · Right arm"}</span>
+                    )}
+                </h2>
+                <div className="flex flex-wrap gap-2">
+                    <div className="inline-flex flex-wrap gap-1 rounded-sm bg-zinc-900 p-1">
                         {Object.keys(EXERCISES).map((key) => (
                             <button
                                 key={key}
                                 onClick={() => selectExercise(key)}
-                                className={`rounded-md px-4 py-2 text-sm font-medium transition-colors ${
-                                    isPending ? "opacity-50 cursor-not-allowed" : "",
+                                className={`rounded-sm px-4 py-2.5 text-sm font-semibold uppercase tracking-wider transition-colors ${
                                     selectedExercise === key
                                         ? "bg-green-400 text-zinc-950"
                                         : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                                    
-                                }`}
+                                } ${isPending ? DISABLED : ""}`}
                                 disabled={isPending}
                             >
                                 {EXERCISES[key].name}
                             </button>
                         ))}
                     </div>
-                </section>
-
-            {/* Camera controls */}
-                <section className="flex flex-wrap gap-3">
                     <button
-                        onClick={launchWebcam}
-                        disabled={isPending}
-                        className={`rounded-md bg-green-400 px-5 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-green-300
-                        ${
-                            isPending ? "opacity-50 cursor-not-allowed" : ""
-                        }`}
+                        onClick={switchArms}
+                        disabled={cameraOn}
+                        className={`${BUTTON} bg-zinc-800 text-zinc-100 hover:bg-zinc-700 ${cameraOn ? DISABLED : ""}`}
                     >
-                        New session
+                        Switch arms
                     </button>
-                    <button
-                        onClick={tryAgain ? retryAnalysis : stopWebcam}
-                        disabled={isPending || !ableToSave}
-                        className={`rounded-md border border-red-500/40 bg-red-500/10 px-5 py-2.5 text-sm font-semibold text-red-300 transition-colors hover:bg-red-500/20 
-                        ${
-                            isPending || !ableToSave ? "opacity-50 cursor-not-allowed" : ""
-                        }`}
-                    >
-                        {isPending ? "Saving and analyzing…" : tryAgain ? "Try Analysis Again" : "Stop and save"}
+                </div>
+            </div>
 
-                    </button>
-                </section>
+            <div className="flex flex-wrap gap-2">
+                <button
+                    onClick={launchWebcam}
+                    disabled={isPending}
+                    className={`${BUTTON} bg-green-400 text-zinc-950 hover:bg-green-300 ${isPending ? DISABLED : ""}`}
+                >
+                    New session
+                </button>
+                <button
+                    onClick={tryAgain ? retryAnalysis : stopWebcam}
+                    disabled={isPending || !ableToSave}
+                    className={`${BUTTON} bg-zinc-800 text-green-300 hover:bg-zinc-700 ${isPending || !ableToSave ? DISABLED : ""}`}
+                >
+                    {isPending ? "Saving and analyzing…" : tryAgain ? "Try analysis again" : "Save and analyze"}
+                </button>
+                <button
+                    onClick={stopWebcam2}
+                    disabled={isPending || !ableToSave}
+                    className={`${BUTTON} bg-red-950 text-red-300 hover:bg-red-900 ${isPending || !ableToSave ? DISABLED : ""}`}
+                >
+                    Stop and reset
+                </button>
+            </div>
+        </section>
 
-            {/* Video + canvas overlay */}
-                <section className="relative min-h-[360px] overflow-hidden rounded-xl border border-zinc-800 bg-black">
+        {/* Camera + feedback: a full-width band, not floating cards */}
+        <section className="w-full bg-zinc-900">
+            <div className="mx-auto grid w-full max-w-6xl gap-8 px-6 py-10 lg:grid-cols-[2fr_1fr]">
+
+                {/* Video + canvas overlay */}
+                <div className="relative min-h-[360px] overflow-hidden rounded-sm bg-black">
                     <video ref={videoRef} autoPlay playsInline muted className="block w-full" />
                     <canvas
                         ref={canvasRef}
                         className="pointer-events-none absolute inset-0 h-full w-full"
                     />
 
-                    <div className="absolute left-4 top-4 rounded-lg bg-black/60 px-4 py-2 backdrop-blur-sm">
-                        <p className="text-[10px] uppercase tracking-wider text-zinc-400">Reps</p>
-                        <p className="text-4xl font-bold leading-none tabular-nums text-green-400">
+                    {!cameraOn && !isloading && (
+                        <div className="absolute inset-0 flex items-center justify-center">
+                            <p className="text-sm font-semibold uppercase tracking-[0.2em] text-zinc-600">
+                                Camera off
+                            </p>
+                        </div>
+                    )}
+                    {isloading && <div className="absolute inset-0 flex items-center justify-center">
+                        <RainLoader barWidthRatio = {0.175} borderRadius= {3} glowIntensity= "none" gap={10} barCount= "5" duration= "1050" color= "rgb(106, 218, 122) "/>
+                    </div>}
+                    {cameraOn && <div className="absolute left-0 top-0 bg-zinc-950/85 px-5 py-3">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-zinc-400">Reps</p>
+                        <p
+                            className="text-6xl font-extrabold leading-none tabular-nums text-green-400"
+                            style={{ fontFamily: "var(--font-display)" }}
+                        >
                             {reps}
                         </p>
-                    </div>
-                </section>
+                    </div>}
+                </div>
 
-            {/* Feedback */}
-                <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-5">
-                    <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500">
-                        Feedback
+                {/* Feedback */}
+                <div>
+                    <h2
+                        className="text-4xl font-extrabold uppercase leading-none text-zinc-50"
+                        style={{ fontFamily: "var(--font-display)" }}
+                    >
+                        Coach
                     </h2>
-                    {isPending && <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500">Analyzing...</p>}
-                    {!isPending && feedback && (
-                        <p className={feedback ? "text-zinc-100" : "text-zinc-600"}>
-                            {feedback}
-                        </p>
-                    )}
-                </section>
+                    <span className="mt-4 block h-1 w-10 bg-green-400" />
 
-        </div>
+                    <div className="mt-6">
+                        {isPending && <div>
+                            <RainLoader size= "xs" barWidthRatio = {0.375} borderRadius= {3} glowIntensity= "none" gap={5} barCount= "5" duration= "1050" color= "rgb(106, 218, 122) "/>
+                        </div>}
+
+                        {!isPending && feedback && (
+                            <p className="whitespace-pre-line leading-relaxed text-zinc-200">
+                                {feedback}
+                            </p>
+                        )}
+                    </div>
+                </div>
+
+            </div>
+        </section>
     </main>
     )
 }

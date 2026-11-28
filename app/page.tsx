@@ -1,11 +1,13 @@
 import Link from "next/link";
 import GymPattern from "./components/GymPattern";
 import RepDemo from "./components/RepDemo";
+import NeonGlow from "./components/neonblade-ui/neon-glow";
+import { fontVariables } from "./fonts";
 
 const STEPS = [
     {
         title: "Pick your lift",
-        body: "Squat or bicep curl. Each one watches a different joint — the knee, or the elbow.",
+        body: "Squat or bicep curl. Each one watches a different joint; the knee, or the elbow.",
     },
     {
         title: "Move in frame",
@@ -19,79 +21,96 @@ const STEPS = [
 
 export default function Home() {
     return (
-        <main className="relative min-h-screen overflow-hidden bg-zinc-950 text-zinc-200">
-            {/* Background layer: the pattern, then a vignette so the text stays readable over it. */}
-            <div className="pointer-events-none absolute inset-0">
+        <main
+            className={`${fontVariables} relative min-h-screen overflow-hidden bg-zinc-950 text-zinc-200`}
+            style={{ fontFamily: "var(--font-body)" }}
+        >
+            {/* Background layer: the pattern, faded out toward the left where the headline sits. */}
+            <div className="pointer-events-none absolute inset-x-0 top-0 h-[44rem]">
                 <GymPattern />
                 <div
                     className="absolute inset-0"
                     style={{
                         background:
-                            "radial-gradient(ellipse 80% 60% at 50% 30%, rgba(9,9,11,0.95) 0%, rgba(9,9,11,0.7) 45%, rgba(9,9,11,0.2) 100%)",
+                            "linear-gradient(100deg, rgba(9,9,11,1) 0%, rgba(9,9,11,0.92) 45%, rgba(9,9,11,0.55) 100%), linear-gradient(to bottom, transparent 60%, rgba(9,9,11,1) 100%)",
                     }}
                 />
             </div>
 
-            {/* Content layer. `relative` lifts it above the absolutely-positioned background. */}
-            <div className="relative mx-auto flex w-full max-w-5xl flex-col items-center px-4 py-20 sm:py-28">
-
-                <span className="rounded-full border border-green-400/30 bg-green-400/10 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-widest text-green-400">
+            {/* Hero */}
+            <section className="relative mx-auto w-full max-w-6xl px-6 pt-20 pb-24 sm:pt-28">
+                <p className="flex items-center gap-3 text-sm font-semibold uppercase tracking-[0.2em] text-green-400">
+                    <span className="h-1 w-10 bg-green-400" />
                     Powered by your webcam
-                </span>
-
-                <h1 className="mt-8 text-center text-5xl font-bold leading-tight tracking-tight text-zinc-50 sm:text-6xl">
-                    Your camera counts
-                    <br />
-                    <span className="text-green-400">the reps for you.</span>
-                </h1>
-
-                <p className="mt-6 max-w-xl text-center text-lg leading-relaxed text-zinc-400">
-                    Simply open the tracker,
-                    pick a lift, and start moving with real feedback.
                 </p>
 
-                <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
+                <h1
+                    className="mt-6 text-6xl font-extrabold uppercase leading-[0.9] tracking-tight text-zinc-50 sm:text-8xl"
+                    style={{ fontFamily: "var(--font-display)" }}
+                >
+                    <span className="block">Your camera</span>
+                    <span className="block">counts the reps</span>
+                    <NeonGlow colors="rgb(106, 218, 122)" glowIntensity="subtle" className="block">
+                        for you.
+                    </NeonGlow>
+                </h1>
+
+                <p className="mt-8 max-w-md text-lg leading-relaxed text-zinc-400">
+                    Open the tracker, pick a lift, and start moving with real feedback on every rep.
+                </p>
+
+                <div className="mt-10 flex flex-wrap gap-3">
                     <Link
                         href="/tracker"
-                        className="rounded-md bg-green-400 px-6 py-3 text-sm font-semibold text-zinc-950 transition-colors hover:bg-green-300"
+                        className="rounded-sm bg-green-400 px-7 py-3.5 text-sm font-semibold uppercase tracking-wider text-zinc-950 transition-colors hover:bg-green-300"
                     >
                         Start a workout
                     </Link>
                     <Link
                         href="/dashboard"
-                        className="rounded-md border border-zinc-700 px-6 py-3 text-sm font-semibold text-zinc-200 transition-colors hover:bg-zinc-800"
+                        className="rounded-sm bg-zinc-800 px-7 py-3.5 text-sm font-semibold uppercase tracking-wider text-zinc-100 transition-colors hover:bg-zinc-700"
                     >
                         See your history
                     </Link>
                 </div>
+            </section>
 
-                {/* The interactive bit */}
-                <div className="mt-20 w-full max-w-3xl">
-                    <RepDemo />
-                </div>
+            {/* The interactive bit: a full-width band, not a floating card */}
+            <RepDemo />
 
-                {/* How it works */}
-                <div className="mt-24 w-full">
-                    <h2 className="mb-8 text-center text-xs font-semibold uppercase tracking-widest text-zinc-500">
-                        How it works
-                    </h2>
-                    <div className="grid gap-4 sm:grid-cols-3">
-                        {STEPS.map((step, index) => (
-                            <div
-                                key={step.title}
-                                className="rounded-xl border border-zinc-800 bg-zinc-900/80 p-6 backdrop-blur-sm"
+            {/* How it works: heading on one side, a numbered list on the other */}
+            <section className="relative mx-auto grid w-full max-w-6xl gap-12 px-6 py-24 md:grid-cols-[1fr_2fr]">
+                <h2
+                    className="text-5xl font-extrabold uppercase leading-none text-zinc-50"
+                    style={{ fontFamily: "var(--font-display)" }}
+                >
+                    How it
+                    <br />
+                    works
+                </h2>
+
+                <ol className="space-y-10">
+                    {STEPS.map((step, index) => (
+                        <li key={step.title} className="flex gap-6">
+                            <span
+                                className="w-14 shrink-0 text-5xl font-extrabold leading-none text-green-400"
+                                style={{ fontFamily: "var(--font-display)" }}
                             >
-                                <span className="text-xs font-bold text-green-400">
-                                    {String(index + 1).padStart(2, "0")}
-                                </span>
-                                <h3 className="mt-3 text-lg font-bold text-zinc-50">{step.title}</h3>
-                                <p className="mt-2 text-sm leading-relaxed text-zinc-400">{step.body}</p>
+                                {String(index + 1).padStart(2, "0")}
+                            </span>
+                            <div>
+                                <h3
+                                    className="text-2xl font-semibold uppercase tracking-wide text-zinc-50"
+                                    style={{ fontFamily: "var(--font-display)" }}
+                                >
+                                    {step.title}
+                                </h3>
+                                <p className="mt-1 max-w-lg leading-relaxed text-zinc-400">{step.body}</p>
                             </div>
-                        ))}
-                    </div>
-                </div>
-
-            </div>
+                        </li>
+                    ))}
+                </ol>
+            </section>
         </main>
     );
 }

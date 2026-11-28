@@ -64,15 +64,25 @@ export default function RepDemo() {
     };
 
     return (
-        <section className="w-full rounded-2xl border border-zinc-800 bg-zinc-900/80 p-6 backdrop-blur-sm sm:p-8">
-            <div className="mb-6 text-center">
-                <h2 className="text-xl font-bold text-zinc-50">Try the counter</h2>
-                <p className="mt-1 text-sm text-zinc-400">
+        <section className="relative w-full bg-zinc-900">
+          <div className="mx-auto grid w-full max-w-6xl gap-10 px-6 py-16 md:grid-cols-[1fr_1.4fr] md:items-center">
+            <div>
+                <h2
+                    className="text-5xl font-extrabold uppercase leading-none text-zinc-50"
+                    style={{ fontFamily: "var(--font-display)" }}
+                >
+                    Try the counter
+                </h2>
+                <p className="mt-4 max-w-sm text-zinc-400">
                     Drag the slider to bend the elbow. This is the exact logic your webcam runs.
+                </p>
+                <p className="mt-6 max-w-sm text-sm leading-relaxed text-zinc-500">
+                    One rep is counted on the way back out, not while you&apos;re down there, which is why
+                    holding the arm curled doesn&apos;t run the number up.
                 </p>
             </div>
 
-            <div className="flex flex-col items-center gap-8 sm:flex-row sm:items-center sm:justify-center">
+            <div className="flex flex-col items-center gap-8 bg-zinc-950 p-6 sm:flex-row sm:p-8 rounded-sm">
                 {/* The arm */}
                 <svg viewBox="0 0 200 200" className="h-52 w-52 shrink-0">
                     <line
@@ -120,11 +130,14 @@ export default function RepDemo() {
                     <div className="mb-6 flex items-end justify-between">
                         <div>
                             <p className="text-[10px] uppercase tracking-wider text-zinc-500">Reps</p>
-                            <p className="text-6xl font-normal leading-none tabular-nums text-green-400">
+                            <p
+                                className="text-7xl font-extrabold leading-none tabular-nums text-green-400"
+                                style={{ fontFamily: "var(--font-display)" }}
+                            >
                                 {reps}
                             </p>
                         </div>
-                        <span className="rounded-full border border-zinc-700 bg-zinc-800 px-3 py-1 text-xs font-semibold text-zinc-300">
+                        <span className="rounded-sm bg-zinc-800 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-zinc-300">
                             {phase}
                         </span>
                     </div>
@@ -138,7 +151,7 @@ export default function RepDemo() {
                             value={angle}
                             onChange={handleAngleChange}
                             aria-label="Elbow angle"
-                            className="w-full cursor-pointer accent-green-400"
+                            className="w-full cursor-pointer accent-green-400 border-green-400/30 bg-green-400/10 shadow-[0_0_15px_rgba(124, 217, 134, 0.5)]"
                         />
                         <div className="pointer-events-none absolute inset-x-0 top-full mt-1 h-3">
                             <span
@@ -159,17 +172,13 @@ export default function RepDemo() {
 
                     <button
                         onClick={reset}
-                        className="mt-5 rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+                        className="mt-5 rounded-sm bg-zinc-800 px-4 py-2 text-xs font-semibold uppercase tracking-wider text-zinc-300 transition-colors hover:bg-zinc-700 hover:text-zinc-100"
                     >
                         Reset
                     </button>
                 </div>
             </div>
-
-            <p className="mt-8 border-t border-zinc-800 pt-5 text-center text-xs leading-relaxed text-zinc-500">
-                One rep is counted on the way back out, not while you're down there — which is why
-                holding the arm curled doesn't run the number up.
-            </p>
+          </div>
         </section>
     );
 }

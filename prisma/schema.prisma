@@ -19,6 +19,8 @@ model Workout {
   exercise  String
   reps      Int
   userId    String
+  feedback  String?
+  rating    Int?
   createdAt DateTime @default(now())
 }
 

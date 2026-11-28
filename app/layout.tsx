@@ -1,5 +1,6 @@
 import "./globals.css";
 import Link from "next/link";
+import OutlineText from "./components/neonblade-ui/outline-text";
 import { 
 	ClerkProvider,
 	Show,
@@ -27,7 +28,7 @@ export default function RootLayout({
 				colorBackground: "#09090b",      // the popover card itself
 				colorForeground: "#ffffff",      // main text
 				colorMutedForeground: "#cbcbcb", // secondary text (email, labels)
-				colorPrimary: "#4ade80",         // your green — buttons, links
+				colorPrimary: "#4ade80",         // your green buttons, links
 				colorPrimaryForeground: "#09090b", // text ON the green
 				colorNeutral: "#ffffff",         // borders + hover backgrounds + also effects manage acc and sign out button
 				colorInput: "#18181b",
@@ -47,7 +48,13 @@ export default function RootLayout({
 				<nav className="flex items-center justify-between px-8 py-4 border-b border-gray-800">
 
 				<div className= "group relative inline-block inline-flex items-center gap-2">
-					<span className="text-green-400 font-bold text-xl">💪 FitnessTracker</span>
+					<span className=  "text-xl">💪</span>
+					<h1 className= "font-bold">
+						<OutlineText hoverGlowIntensity= "strong" strokeColor= "#6cfc7a" fontSize={24}>
+							FITNESS TRACKER
+						</OutlineText>
+					</h1>
+					{/*<span className="text-green-400 font-bold text-xl">💪 FitnessTracker</span>*/}
 					<span className="text-gray-400 font-bold text-xs">v1.0.0</span>
 					{/*<span className="top-full hidden white-space-nowrap group-hover:block text-gray-400 font-bold text-xs">v1.0.0</span>*/}
 				</div>

@@ -15,6 +15,8 @@ export async function POST(request) {
             data: {
                 exercise: body.exercise,
                 reps: body.reps,
+                feedback: body.feedback,
+                rating: body.rating,
                 userId
             },
 
@@ -34,7 +36,7 @@ export async function GET() {
     else if (userId) {
 
         const workouts = await prisma.workout.findMany({
-        orderBy: {createdAt: "asc"},
+        orderBy: {createdAt: "desc"},
         where: {userId}
         });
 
