@@ -416,7 +416,15 @@ export default function TrackerPage(){
             const data = await res.json();
             console.log("Sending feedback");
             
-            setFeedback(data.feedback + data.rating ?? data.notes);
+            // The route returns {feedback, rating} on success, or just {notes} (daily limit,
+            // Gemini error). Check for feedback explicitly: `a + b ?? c` never reaches c,
+            // because undefined + undefined is NaN, not null/undefined.
+            if (data.feedback) {
+                setFeedback(data.feedback + (data.rating != null ? `\n\nRating: ${data.rating}/5` : ""));
+            }
+            else {
+                setFeedback(data.notes ?? "The coach didn't respond. Your workout was still saved.");
+            }
 
             await patchRatingandCategory(data.feedback, data.rating)
     
