@@ -1,5 +1,6 @@
 import { prisma } from "../../../library/prisma";
 import { auth } from "@clerk/nextjs/server";
+import { summarizeSet } from "../../../library/formMetrics";
 
 const DAILY_LIMIT = 9999;
 
@@ -11,7 +12,7 @@ export async function POST(request) {
         return Response.json({ notes: "Sign in for AI analysis!" }, { error: "Not signed in" }, { status: 401 });
     }
 
-    const { exercise, repHistory } = await request.json();
+    const { exercise, repHistory, partialReps = 0 } = await request.json();
     if (!repHistory || repHistory.length === 0) {
         return Response.json({ notes: "No reps recorded." });
     }
@@ -34,21 +35,8 @@ export async function POST(request) {
         );
     }
 
-    // doing arithmetic here since LLMs are bad at it
-    const depths = repHistory.map(r => r.minAngle);
-    const lockouts = repHistory.map(r => r.maxAngle);
-    const durationSeconds = repHistory.map(r => r.duration);
-    const avg = arr => Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
-
-    const summary = {
-        totalReps: repHistory.length,
-        avgDepth: avg(depths),
-        worstDepth: Math.max(...depths),    // LARGER angle = shallower rep
-        bestDepth: Math.min(...depths),
-        avgLockout: avg(lockouts),
-        avgDurationSeconds: avg(durationSeconds).toFixed(1),
-        fastestRep: Math.min(...durationSeconds).toFixed(1),
-    };
+    // doing arithmetic here since LLMs are bad at it (same helper the tracker uses)
+    const summary = summarizeSet(repHistory, Number(partialReps) || 0);
 
     const prompt = `You are a strength coach reviewing a single set, analyzed by a
         2D webcam pose-detection system.
@@ -56,10 +44,24 @@ export async function POST(request) {
         EXERCISE: ${exercise}
 
         HOW TO READ THE DATA:
-        The system tracks the angle at one joint (knee for squats, elbow for curls).
+        The system tracks the angle at one joint (knee for squats, elbow for curls and
+        extensions), from 3D pose estimates, smoothed. All times are in seconds.
         - minAngle = the deepest point of the rep. SMALLER = deeper range of motion.
         - maxAngle = the most extended point. Near 170-180 = full lockout/extension.
-        - durationMs = time for the full rep. Under ~800ms often means momentum, not control.
+        - duration = time for the full rep. Under ~1s usually means momentum, not control.
+        - eccentric / concentric = time in the lowering / lifting half of the rep.
+          bottomPause = time held at the deepest point.
+        - score = 0-100 form score computed from the numbers (range of motion, tempo and
+          the checks below). flags = what lowered it:
+            shallow, incomplete_lockout, rushed, fast_eccentric (lowered in under 0.4s),
+            elbow_drift (upper arm moved relative to the torso by more than 20 degrees),
+            body_swing (torso rocked more than 12 degrees during a curl),
+            torso_lean (torso more than 50 degrees from vertical at the bottom of a squat),
+            low_confidence (joints were hard to see; trust that rep's numbers less).
+        - metrics = the raw numbers behind those checks, in degrees.
+        - partialReps (in the summary) = reps started but not taken deep enough to count.
+        - concentricSlowdownPct = how much slower the lifting half got from the first to
+          the last third of the set; a large positive number suggests fatigue.
 
         SET SUMMARY:
         ${JSON.stringify(summary, null, 2)}
@@ -70,15 +72,16 @@ export async function POST(request) {
         YOUR TASK:
         Give 2-3 sentences of feedback. Ground every claim in a specific number from the
         data above, cite the rep number or the angle. Look for: reps that got shallower
-        as the set progressed (fatigue), incomplete lockouts, and reps rushed compared to
-        the average.
+        or slower as the set progressed (fatigue), incomplete lockouts, rushed or dropped
+        reps, partial reps, and any flag that repeats across several reps.
 
         VOCABULARY (words you should try to use, however don't force it if not neccesary)
         - eccentric, concentric
 
         IMPORTANT LIMITS: do not violate these:
-        - This is a single 2D joint angle. You CANNOT see spine position, knee tracking,
-        shoulder placement, or bar path. Never comment on them.
+        - You only have the measurements above. You CANNOT see spine rounding, knee
+        tracking (caving in), grip, shoulder placement, or bar path. Never comment on them.
+        Torso angle and elbow movement are measured, so you may comment on those.
         - If the data looks consistent and complete, say so plainly. Do not invent a flaw.
         - Address the lifter directly. No preamble, no headings, no markdown.
         -Do not be too strict, assuming the user is a beginner you can be leinient on the star ratings while not corrupting integrity of the advice`;

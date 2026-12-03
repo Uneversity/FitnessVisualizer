@@ -6,6 +6,7 @@ import RainLoader from "../components/neonblade-ui/rain-loader";
 import { fontVariables } from "../fonts";
 // Only the Badge's dot animation (.bdg-dot-pulse) is used, for the live-camera dot.
 import "../components/neonblade-ui/badge/badge.css";
+import { RepTracker, EXERCISES, FLAG_LABELS } from "../../library/formMetrics";
 
 // Shared look for the solid, near-square buttons on this page (no outlines).
 const BUTTON = "rounded-sm px-6 py-3 text-sm font-semibold uppercase tracking-wider transition-colors";
@@ -32,16 +33,14 @@ export default function TrackerPage(){
     const [selectedExercise, setSelectedExercise] = useState("bicepCurl"); // for the UI
     const selectedExerciseRef = useRef("bicepCurl");
     
-    const repHistoryRef = useRef([]); // completed reps
+    const repHistoryRef = useRef([]); // completed reps, with their form metrics
+    const repTrackerRef = useRef(null); // RepTracker for the current set (library/formMetrics)
+    const partialRef = useRef(0);
+    const [partialReps, setPartialReps] = useState(0);
 
     const [feedback, setFeedback] = useState("No feedback yet. Start a new session and get to it.");
 
-    const EXERCISES = {
-        squat: {name: "Squat", points: [24, 26, 28], down: 90, up: 160},
-        bicepCurl: {name: "Bicep Curl", points: [12, 14, 16], pointsLeft: [11, 13, 15], down: 40, up: 160},
-        tricepExtension: {name: "Tricep Extension", points: [12, 14, 16], pointsLeft: [11, 13, 15], down: 90, up: 160},
-        //pullUp: {name: "Pullups", points: [12, 14, 16, 11, 13, 15], down: 100, up: 140}
-    }
+    // EXERCISES (landmarks, thresholds, form checks) now lives in library/formMetrics.js
 
     async function initializePoseLandmarker() {
         const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm");
@@ -58,6 +57,9 @@ export default function TrackerPage(){
     const lastReportedRef = useRef(0);
     const frameCountRef = useRef(0);   //amount of frames counted so far this second
     const [leftArm, setToLeft] = useState(false)
+    // detectLoop keeps calling the copy of itself from when the session started, so it
+    // has to read the arm choice through a ref, the same as selectedExerciseRef
+    const leftArmRef = useRef(false);
     function detectLoop() {
 
         const video = videoRef.current;
@@ -74,7 +76,8 @@ export default function TrackerPage(){
         
         //This comment below it suppresses the inpurity error caused by perf.now being here
         // eslint-disable-next-line react-hooks/purity
-        const results = landmarker.detectForVideo(video, performance.now());
+        const frameTime = performance.now();
+        const results = landmarker.detectForVideo(video, frameTime);
 
         canvas.width = video.videoWidth;
         canvas.height = video.videoHeight;
@@ -82,23 +85,30 @@ export default function TrackerPage(){
         if (results.landmarks && results.landmarks.length > 0) {
 
             const landmarks = results.landmarks[0];
-            const exercise = EXERCISES[selectedExerciseRef.current];
-            // squat has no pointsLeft (it's legs, not arms) — fall back to points so it
-            // isn't affected by the left/right arm toggle at all
-            const rightIndices = exercise.points;
-            const leftIndices = exercise.pointsLeft || exercise.points;
+            const tracker = repTrackerRef.current;
 
-            const [aIndex, bIndex, cIndex] = leftArm ? leftIndices : rightIndices;
-
-            const point1 = landmarks[aIndex];
+            // the tracker picks left/right landmarks itself (squat ignores the arm toggle)
+            const [aIndex, bIndex, cIndex] = tracker.indices;
             const point2 = landmarks[bIndex];
-            const point3 = landmarks[cIndex];
 
-            const angle = getAngle(point1, point2, point3);
-            ///const angle2 = getAngle2(d, e, f);
+            // 3D world landmarks give an angle that depends much less on camera position;
+            // the tracker falls back to 2D if they're missing and skips hidden joints
+            const frame = tracker.feed({
+                t: frameTime,
+                landmarks,
+                worldLandmarks: results.worldLandmarks?.[0],
+                aspect: video.videoWidth / video.videoHeight,
+            });
+            const angle = frame.angle; // smoothed, or null when the joints aren't visible
+            stageRef.current = frame.stage;
 
-
-            countRep(angle, exercise.down, exercise.up);
+            if (frame.partialRep) {
+                partialRef.current = tracker.partialReps;
+                setPartialReps(partialRef.current);
+            }
+            if (frame.completedRep) {
+                onRepCompleted(frame.completedRep);
+            }
 
 
             // the 3 joints this exercise cares about, everything else is "background"
@@ -168,15 +178,18 @@ export default function TrackerPage(){
                     if (anglePoint) {
                         // the most recently completed rep (undefined before the first one)
                         const lastRep = repHistoryRef.current.at(-1);
+                        const repStart = repTrackerRef.current.repStartTime;
 
-                        ctx.fillText("Angle: " + Math.round(angle) + "°".toString(), 30 + anglepx, anglepy);
-                        if (lastRep) {
-
-                            ctx.fillText(
-                                (stageRef.current === "down" ? "Current rep: " + ((now - repStartRef.current) / 1000).toFixed(1) : "Last rep: " + (lastRep.repDuration / 1000).toFixed(1))  + "s",
-                                30 + anglepx,
-                                30 + anglepy
-                            );
+                        ctx.fillText(
+                            angle == null ? "Angle: (can't see joint)" : "Angle: " + Math.round(angle) + "°",
+                            30 + anglepx,
+                            anglepy
+                        );
+                        if (stageRef.current === "down" && repStart != null) {
+                            ctx.fillText("Current rep: " + ((now - repStart) / 1000).toFixed(1) + "s", 30 + anglepx, 30 + anglepy);
+                        }
+                        else if (lastRep) {
+                            ctx.fillText("Last rep: " + lastRep.duration.toFixed(1) + "s · form " + lastRep.score, 30 + anglepx, 30 + anglepy);
                         }
                     }
                     
@@ -206,28 +219,10 @@ export default function TrackerPage(){
     }
 
     function switchArms() {
-        if (leftArm) {
-            setToLeft(false);
-        }
-        else if (!leftArm) {
-            setToLeft(true);
-        }
-    }
-
-    function getAngle(a, b, c) {
-            
-        const angleBC = Math.atan2(c.y - b.y, c.x - b.x);
-        const angleBA = Math.atan2(a.y - b.y, a.x - b.x);
-
-        let radians = angleBC - angleBA;
-
-        let degrees = Math.abs(radians * 180 / Math.PI);
-
-        if (degrees > 180) {
-            degrees = 360 - degrees;
-        }
-
-        return degrees;
+        const next = !leftArmRef.current;
+        leftArmRef.current = next;  // loop reads this
+        setToLeft(next);            // UI label
+        resetSession();             // tracker is per arm, start a fresh one
     }
 
     {/*function getAngle2(d, e, f) {
@@ -249,53 +244,22 @@ export default function TrackerPage(){
     
 
     
-    const minAngleRef = useRef(180);  // running min for the CURRENT rep
-    const maxAngleRef = useRef(0);    // running max for the CURRENT rep
-    const repStartRef = useRef(null);
-
     const fullRDString = useRef("");
 
-    function countRep(angle, downThreshold, upThreshold) {
+    // Called by detectLoop each time the RepTracker finishes a rep.
+    function onRepCompleted(rep) {
+        repHistoryRef.current.push(rep);
+        countRef.current = repHistoryRef.current.length;
+        setReps(countRef.current);
 
-        minAngleRef.current = Math.min(minAngleRef.current, angle);
-        maxAngleRef.current = Math.max(maxAngleRef.current, angle);
+        // one line per rep: time, eccentric/concentric split, form score, anything flagged
+        const flags = rep.flags.map((f) => FLAG_LABELS[f] ?? f).join(", ");
+        fullRDString.current +=
+            `Rep ${rep.number}: ${rep.duration.toFixed(1)}s ` +
+            `(ecc ${rep.eccentric.toFixed(1)}s / con ${rep.concentric.toFixed(1)}s) · ` +
+            `form ${rep.score}${flags ? " · " + flags : ""}\n`;
 
-        if (angle < downThreshold) {
-            // stamp the start ONCE, at the moment the rep begins its descent
-            if (stageRef.current === "up") {
-                repStartRef.current = performance.now();
-            }
-            stageRef.current = "down";
-        }
-
-        if (stageRef.current === "down" && angle > upThreshold) {
-            stageRef.current = "up";
-            countRef.current = countRef.current + 1;
-            setReps(countRef.current);
-
-            const now = performance.now();
-
-            // THIS rep's duration, computed once, before repStartRef is cleared below
-            const repDuration = Math.round(now - repStartRef.current);
-
-            repHistoryRef.current.push({
-                rep: countRef.current,
-                minAngle: Math.round(minAngleRef.current),
-                maxAngle: Math.round(maxAngleRef.current),
-                repDuration: repDuration / 1000
-            });
-
-            // reset the per-rep trackers for the next rep
-            minAngleRef.current = 180;
-            maxAngleRef.current = 0;
-            repStartRef.current = null;
-
-            // one line per rep, using only this rep's number
-            fullRDString.current += `Rep ${countRef.current} duration: ${(repDuration / 1000).toFixed(1)}s\n`;
-
-            setFeedback(fullRDString.current);
-
-        }
+        setFeedback(fullRDString.current);
     }
 
     function selectExercise(key) {
@@ -303,9 +267,7 @@ export default function TrackerPage(){
         setSelectedExercise(key);          // UI: re-render so the right button highlights
         selectedExerciseRef.current = key; // loop: update the value detectLoop reads live
 
-        countRef.current = 0;              // new exercise → reset the rep count
-        setReps(0);                        // reflect that reset on screen
-        stageRef.current = "up";           // reset the state machine to a clean "up" start
+        resetSession();                    // new exercise → fresh tracker and rep count
     }
 
     const [isloading, setIsLoading] = useState(false);
@@ -358,6 +320,8 @@ export default function TrackerPage(){
                 body: JSON.stringify({
                     exercise: selectedExerciseRef.current,
                     reps: countRef.current,
+                    partialReps: partialRef.current,
+                    repDetails: repHistoryRef.current,
                 }),
             });
 
@@ -412,9 +376,13 @@ export default function TrackerPage(){
         countRef.current = 0;
         setReps(0);                        // the ref's UI twin, means the screen updates too
         repHistoryRef.current = [];
+        partialRef.current = 0;
+        setPartialReps(0);
         stageRef.current = "up";
-        minAngleRef.current = 180;
-        maxAngleRef.current = 0;
+        fullRDString.current = "";
+        repTrackerRef.current = new RepTracker(selectedExerciseRef.current, {
+            side: leftArmRef.current ? "left" : "right",
+        });
 
     }
 
@@ -438,7 +406,8 @@ export default function TrackerPage(){
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     exercise: selectedExerciseRef.current,
-                    repHistory: repHistoryRef.current
+                    repHistory: repHistoryRef.current,
+                    partialReps: partialRef.current,
                 }),
             });
 
@@ -660,6 +629,11 @@ export default function TrackerPage(){
                         >
                             {reps}
                         </p>
+                        {partialReps > 0 && (
+                            <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                                +{partialReps} partial
+                            </p>
+                        )}
                     </div>}
                 </div>
 

@@ -21,7 +21,32 @@ model Workout {
   userId    String
   feedback  String?
   rating    Int?
+  // average of the per-rep form scores (0-100), null for sets saved before rep metrics
+  formScore   Int?
+  // reps that started but never reached the bottom threshold (not counted in `reps`)
+  partialReps Int      @default(0)
+  // `reps` is already the count column, so the relation gets its own name
+  repDetails  Rep[]
   createdAt DateTime @default(now())
+}
+
+// One row per counted rep. Angles are in degrees, times in seconds.
+model Rep {
+  id          Int      @id @default(autoincrement())
+  workoutId   Int
+  workout     Workout  @relation(fields: [workoutId], references: [id], onDelete: Cascade)
+  number      Int
+  minAngle    Float
+  maxAngle    Float
+  duration    Float
+  eccentric   Float    // lowering half: from the top to the deepest point
+  concentric  Float    // lifting half: from the deepest point back to the top
+  bottomPause Float    // time spent within a few degrees of the deepest point
+  score       Int      // 0-100 form score
+  flags       String[] // e.g. "shallow", "rushed", "elbow_drift"
+  metrics     Json?    // exercise-specific numbers (torso lean, elbow drift, ...)
+
+  @@index([workoutId])
 }
 
 model CoachUsage {

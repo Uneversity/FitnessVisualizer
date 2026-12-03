@@ -7,6 +7,7 @@ Your webcam counts the reps for you. Pick a lift, move in frame, and the app tra
 ## Features
 
 - **Rep counting from your webcam.** MediaPipe pose detection finds 33 body landmarks in the browser. The tracker measures the knee angle (squats) or the elbow angle (bicep curls) and counts a rep each time you go from flexed back to extended. Video never leaves your device.
+- **Per-rep form metrics.** Each rep gets a 0-100 form score from its range of motion, its tempo (eccentric, pause and concentric times), and checks for the exercise: elbow drift and body swing on arm exercises, forward lean on squats. Reps that don't go deep enough are counted separately as partial reps. Angles come from MediaPipe's 3D landmarks and are smoothed with a One Euro filter; frames where the joints are hidden are skipped. Every rep is saved, so the coach can point at specific reps. The logic lives in `library/formMetrics.js`.
 - **Interactive demo.** The home page has a slider demo that runs the same counting logic, so you can see how it works before turning on your camera.
 - **Workout history.** Finished sets are saved to Postgres and charted on your dashboard.
 - **AI coach.** After a set, Gemini writes short feedback and a rating. Users can only request a set number of coaching responses per day.
@@ -35,8 +36,11 @@ app/
   api/workouts/         Create, list, and update saved workouts
   api/aicoach/          Gemini coaching feedback, with a daily limit
   components/           RepDemo, GymPattern, UI pieces
+library/
+  formMetrics.js        Rep detection, per-rep form metrics and scoring
+  prisma.js             Prisma client
 prisma/
-  schema.prisma         Workout and CoachUsage models
+  schema.prisma         Workout, Rep and CoachUsage models
   migrations/           Database migrations
 ```
 
