@@ -1,6 +1,6 @@
 import { prisma } from "../../../library/prisma";
 import { auth } from "@clerk/nextjs/server";
-import { summarizeSet } from "../../../library/formMetrics";
+import { summarizeSet, FORM_LIMITS } from "../../../library/formMetrics";
 
 const DAILY_LIMIT = 9999;
 
@@ -9,7 +9,8 @@ export async function POST(request) {
     const { userId } = await auth();
 
     if (!userId) {
-        return Response.json({ notes: "Sign in for AI analysis!" }, { error: "Not signed in" }, { status: 401 });
+        // Response.json takes (body, init): the error goes in the body, the status in init
+        return Response.json({ notes: "Sign in for AI analysis!", error: "Not signed in" }, { status: 401 });
     }
 
     const { exercise, repHistory, partialReps = 0 } = await request.json();
@@ -29,8 +30,10 @@ export async function POST(request) {
 
     if (usage.count > DAILY_LIMIT) {
         return Response.json(
-            { notes: "Sorry but you reached the daily coaching limit, try again in a day or so (Your workout was still saved to the dashboard)." },
-            { error: "Maximun API calls within allowed time period." },
+            {
+                notes: "Sorry but you reached the daily coaching limit, try again in a day or so (Your workout was still saved to the dashboard).",
+                error: "Maximum API calls within allowed time period.",
+            },
             { status: 429 }               // 429 = "Too Many Requests"
         );
     }
@@ -38,26 +41,37 @@ export async function POST(request) {
     // doing arithmetic here since LLMs are bad at it (same helper the tracker uses)
     const summary = summarizeSet(repHistory, Number(partialReps) || 0);
 
+    // limits come from formMetrics so this text always matches the checks that set the flags
+    const {
+        elbowDriftDegrees, bodySwingDegrees, torsoLeanDegrees,
+        rushedSeconds, fastEccentricSeconds, lowConfidenceShare,
+    } = FORM_LIMITS;
+
     const prompt = `You are a strength coach reviewing a single set, analyzed by a
-        2D webcam pose-detection system.
+        webcam pose-detection system (a single ordinary camera, no sensors).
 
         EXERCISE: ${exercise}
 
         HOW TO READ THE DATA:
         The system tracks the angle at one joint (knee for squats, elbow for curls and
-        extensions), from 3D pose estimates, smoothed. All times are in seconds.
+        extensions). Angles come from 3D pose estimates made from the 2D video, so they
+        are approximate (a few degrees either way), and they are smoothed.
+        All times are in seconds.
         - minAngle = the deepest point of the rep. SMALLER = deeper range of motion.
         - maxAngle = the most extended point. Near 170-180 = full lockout/extension.
-        - duration = time for the full rep. Under ~1s usually means momentum, not control.
+        - duration = time for the full rep. Under ~${rushedSeconds}s usually means momentum, not control.
         - eccentric / concentric = time in the lowering / lifting half of the rep.
           bottomPause = time held at the deepest point.
         - score = 0-100 form score computed from the numbers (range of motion, tempo and
           the checks below). flags = what lowered it:
-            shallow, incomplete_lockout, rushed, fast_eccentric (lowered in under 0.4s),
-            elbow_drift (upper arm moved relative to the torso by more than 20 degrees),
-            body_swing (torso rocked more than 12 degrees during a curl),
-            torso_lean (torso more than 50 degrees from vertical at the bottom of a squat),
-            low_confidence (joints were hard to see; trust that rep's numbers less).
+            shallow, incomplete_lockout,
+            rushed (whole rep in under ${rushedSeconds}s),
+            fast_eccentric (lowered in under ${fastEccentricSeconds}s),
+            elbow_drift (upper arm moved relative to the torso by more than ${elbowDriftDegrees} degrees),
+            body_swing (torso rocked more than ${bodySwingDegrees} degrees during a curl),
+            torso_lean (torso more than ${torsoLeanDegrees} degrees from vertical at the bottom of a squat),
+            low_confidence (over ${Math.round(lowConfidenceShare * 100)}% of the rep's frames had joints
+            too hard to see; trust that rep's numbers less).
         - metrics = the raw numbers behind those checks, in degrees.
         - partialReps (in the summary) = reps started but not taken deep enough to count.
         - concentricSlowdownPct = how much slower the lifting half got from the first to
@@ -70,10 +84,24 @@ export async function POST(request) {
         ${JSON.stringify(repHistory)}
 
         YOUR TASK:
-        Give 2-3 sentences of feedback. Ground every claim in a specific number from the
+        1. feedback: 2-3 sentences. Ground every claim in a specific number from the
         data above, cite the rep number or the angle. Look for: reps that got shallower
         or slower as the set progressed (fatigue), incomplete lockouts, rushed or dropped
         reps, partial reps, and any flag that repeats across several reps.
+
+        2. rating: a whole number from 0 to 5 for the set as a whole. Use avgScore from
+        the summary as the starting point, then move it by one step at most for what the
+        numbers alone miss (a flag on most reps, many partial reps, clear fatigue):
+          5 = flawless: avgScore about 90+, no flag repeating across reps
+          4 = optimal: avgScore about 75-89, only minor or one-off issues
+          3 = suboptimal, close: avgScore about 60-74, or one flag repeating
+          2 = suboptimal: avgScore about 45-59, or several repeating flags
+          1 = not optimal: avgScore below about 45, or most reps partial or flagged
+          0 = not optimal: the data shows almost no usable reps
+        The lifter is probably a beginner: when the set falls between two ratings, give the
+        higher one. Keep the feedback honest either way; the rating never changes what
+        the numbers show.
+        Your feedback and rating must agree: don't praise a 2, don't criticize a 5.
 
         VOCABULARY (words you should try to use, however don't force it if not neccesary)
         - eccentric, concentric
@@ -83,8 +111,7 @@ export async function POST(request) {
         tracking (caving in), grip, shoulder placement, or bar path. Never comment on them.
         Torso angle and elbow movement are measured, so you may comment on those.
         - If the data looks consistent and complete, say so plainly. Do not invent a flaw.
-        - Address the lifter directly. No preamble, no headings, no markdown.
-        -Do not be too strict, assuming the user is a beginner you can be leinient on the star ratings while not corrupting integrity of the advice`;
+        - Address the lifter directly. No preamble, no headings, no markdown.`;
 
     //Res = Response status from the Gemini API.
     const res = await fetch(
@@ -100,7 +127,7 @@ export async function POST(request) {
                         type: "object",
                         properties: {
                             feedback: { type: "string" },
-                            rating:   { type: "integer" },
+                            rating:   { type: "integer", description: "Whole-set rating from 0 to 5, per the scale in the prompt" },
                         },
                         required: ["feedback", "rating"],
                     },
@@ -133,7 +160,8 @@ export async function POST(request) {
         // if parsing fails for some reason
         parsed = null;
 
-        return Response.json({ notes: "The coach is having problems right now - your workout was still saved." });
+        // 502 = the upstream service (Gemini) sent something unusable; worth a retry
+        return Response.json({ notes: "The coach is having problems right now - your workout was still saved." }, { status: 502 });
     }
 
     const ratingOk = parsed && Number.isInteger(parsed.rating) && parsed.rating >= 0 && parsed.rating <= 5;

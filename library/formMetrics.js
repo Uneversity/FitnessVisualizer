@@ -137,6 +137,17 @@ function range(values) {
     return v.length ? Math.max(...v) - Math.min(...v) : null;
 }
 
+// Limits behind the form flags. Exported so the coach prompt (app/api/aicoach/route.js)
+// describes the same numbers the checks use: change them here and both stay in step.
+export const FORM_LIMITS = {
+    elbowDriftDegrees: 20,     // upper arm moving against the torso, curls and extensions
+    bodySwingDegrees: 12,      // torso rocking during a curl
+    torsoLeanDegrees: 50,      // torso from vertical at the bottom of a squat
+    rushedSeconds: 1.0,        // whole rep faster than this
+    fastEccentricSeconds: 0.4, // lowering half faster than this
+    lowConfidenceShare: 0.3,   // share of a rep's frames skipped before it's flagged
+};
+
 const armChecks = (driftLimit, swingLimit) => (rep) => {
     const out = [];
     if (rep.metrics.elbowDrift != null && rep.metrics.elbowDrift > driftLimit) {
@@ -172,7 +183,7 @@ export const EXERCISES = {
             torsoLeanAtBottom: round1(bottom.extras.torso),
         }),
         checks: (rep) =>
-            rep.metrics.torsoLeanAtBottom != null && rep.metrics.torsoLeanAtBottom > 50
+            rep.metrics.torsoLeanAtBottom != null && rep.metrics.torsoLeanAtBottom > FORM_LIMITS.torsoLeanDegrees
                 ? [{ flag: "torso_lean", penalty: 10 }]
                 : [],
     },
@@ -180,13 +191,13 @@ export const EXERCISES = {
         name: "Bicep Curl",
         points: [L.rightShoulder, L.rightElbow, L.rightWrist],
         pointsLeft: [L.leftShoulder, L.leftElbow, L.leftWrist],
-        down: 40,
+        down: 55,
         up: 160,
         closingPhase: "concentric",
-        ideal: { bottom: 35, top: 165 },
+        ideal: { bottom: 45, top: 165 },
         extras: armExtras,
         metrics: armMetrics,
-        checks: armChecks(20, 12),
+        checks: armChecks(FORM_LIMITS.elbowDriftDegrees, FORM_LIMITS.bodySwingDegrees),
     },
     tricepExtension: {
         name: "Tricep Extension",
@@ -199,7 +210,7 @@ export const EXERCISES = {
         extras: armExtras,
         metrics: armMetrics,
         // no swing check: overhead and pushdown variants lean differently on purpose
-        checks: armChecks(20, null),
+        checks: armChecks(FORM_LIMITS.elbowDriftDegrees, null),
     },
 };
 
@@ -211,11 +222,14 @@ const BOTTOM_BAND = 3;       // degrees: within this of the deepest point counts
 const PARTIAL_DROP = 25;     // degrees: dip at least this far below the top to be a partial rep
 const PARTIAL_RETURN = 10;   // ...and come back to within this of the top
 const LOCKOUT_SETTLE_MS = 150; // finish the rep once the angle stops rising for this long
+const RISE_PROGRESS = 1;     // degrees: a rise smaller than this isn't "still straightening".
+                             // The smoothing filter creeps up by fractions of a degree after
+                             // the arm stops, which used to hold the rep open for seconds.
 const MAX_REP_MS = 15000;    // a "rep" longer than this is abandoned (user walked off, etc.)
-const LOW_CONFIDENCE_SHARE = 0.3; // flag a rep if more than this share of its frames were skipped
+const LOW_CONFIDENCE_SHARE = FORM_LIMITS.lowConfidenceShare;
 
-const RUSHED_SECONDS = 1.0;
-const FAST_ECCENTRIC_SECONDS = 0.4;
+const RUSHED_SECONDS = FORM_LIMITS.rushedSeconds;
+const FAST_ECCENTRIC_SECONDS = FORM_LIMITS.fastEccentricSeconds;
 
 function round1(x) {
     return x == null ? null : Math.round(x * 10) / 10;
@@ -254,6 +268,7 @@ export class RepTracker {
         this.skippedFrames = 0;
         this.risingMax = null;
         this.risingMaxTime = null;
+        this.risingProgressAngle = null; // the last rise big enough to restart the settle timer
     }
 
     // UI helper: "down" while a rep is in progress, "up" otherwise.
@@ -328,11 +343,15 @@ export class RepTracker {
                 this.stage = "rising";
                 this.risingMax = angle;
                 this.risingMaxTime = t;
+                this.risingProgressAngle = angle;
             }
         } else if (this.stage === "rising") {
             this.samples.push(sample);
-            if (angle > this.risingMax) {
-                this.risingMax = angle;
+            // risingMax always tracks the true peak (used for the lockout measurement)...
+            this.risingMax = Math.max(this.risingMax, angle);
+            // ...but only a real rise of RISE_PROGRESS or more restarts the settle timer
+            if (angle >= this.risingProgressAngle + RISE_PROGRESS) {
+                this.risingProgressAngle = angle;
                 this.risingMaxTime = t;
             }
             const startedBack = angle < this.risingMax - TOP_BAND;

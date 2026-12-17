@@ -7,6 +7,11 @@ import { fontVariables } from "../fonts";
 // Only the Badge's dot animation (.bdg-dot-pulse) is used, for the live-camera dot.
 import "../components/neonblade-ui/badge/badge.css";
 import { RepTracker, EXERCISES, FLAG_LABELS } from "../../library/formMetrics";
+import { LandmarkRecorder, RECORDING_LABELS, downloadRecording } from "../../library/landmarkRecorder";
+
+// The dataset recorder is a developer tool for collecting classifier training data:
+// it only shows under `npm run dev`, never in a production build.
+const SHOW_RECORDER = process.env.NODE_ENV === "development";
 
 // Shared look for the solid, near-square buttons on this page (no outlines).
 const BUTTON = "rounded-sm px-6 py-3 text-sm font-semibold uppercase tracking-wider transition-colors";
@@ -39,6 +44,14 @@ export default function TrackerPage(){
     const [partialReps, setPartialReps] = useState(0);
 
     const [feedback, setFeedback] = useState("No feedback yet. Start a new session and get to it.");
+
+    // Dataset recorder (library/landmarkRecorder.js). detectLoop reads the ref;
+    // the state values only drive the recorder panel.
+    const recorderRef = useRef(new LandmarkRecorder());
+    const [recordLabel, setRecordLabel] = useState(RECORDING_LABELS[0].key);
+    const [isRecording, setIsRecording] = useState(false);
+    const [recordedFrames, setRecordedFrames] = useState(0);
+    const [lastSavedFile, setLastSavedFile] = useState(null);
 
     // EXERCISES (landmarks, thresholds, form checks) now lives in library/formMetrics.js
 
@@ -81,7 +94,16 @@ export default function TrackerPage(){
 
         canvas.width = video.videoWidth;
         canvas.height = video.videoHeight;
-        
+
+        // Dataset recorder: store every frame while recording, including ones where
+        // nobody was found (null), so the recording keeps real timing and gaps.
+        const recorder = recorderRef.current;
+        if (recorder.isRecording) {
+            recorder.addFrame(frameTime, results.landmarks?.[0] ?? null, results.worldLandmarks?.[0] ?? null);
+            // update the on-screen counter a few times a second, not every frame
+            if (recorder.frameCount % 10 === 0) setRecordedFrames(recorder.frameCount);
+        }
+
         if (results.landmarks && results.landmarks.length > 0) {
 
             const landmarks = results.landmarks[0];
@@ -270,6 +292,29 @@ export default function TrackerPage(){
         resetSession();                    // new exercise → fresh tracker and rep count
     }
 
+    function startRecording() {
+        const video = videoRef.current;
+        recorderRef.current.start(recordLabel, {
+            side: leftArmRef.current ? "left" : "right",
+            video: { width: video.videoWidth, height: video.videoHeight },
+        });
+        setRecordedFrames(0);
+        setLastSavedFile(null);
+        setIsRecording(true);
+    }
+
+    // Ends the recording (if any) and downloads it. Also called when the camera stops,
+    // so turning the camera off mid-recording doesn't lose the frames.
+    function finishRecording() {
+        const recording = recorderRef.current.stop();
+        setIsRecording(false);
+        if (recording && recording.frameCount > 0) {
+            downloadRecording(recording);
+            setRecordedFrames(recording.frameCount);
+            setLastSavedFile(`${recording.label} · ${recording.frameCount} frames · ${(recording.durationMs / 1000).toFixed(1)}s`);
+        }
+    }
+
     const [isloading, setIsLoading] = useState(false);
     const [cameraOn, setCameraOn] = useState(false);
     async function launchWebcam() {
@@ -278,6 +323,7 @@ export default function TrackerPage(){
         clearCanvas()
         setIsLoading(true);
         cancelAnimationFrame(rafRef.current);
+        finishRecording();
 
         if (streamRef.current) {
             // Stop all tracks of the webcam stream to turn off the webcam.
@@ -333,6 +379,7 @@ export default function TrackerPage(){
 
     async function stopWebcam() {
         cancelAnimationFrame(rafRef.current);
+        finishRecording();
 
         if (streamRef.current) {
             // Stop all tracks of the webcam stream to turn off the webcam.
@@ -351,7 +398,8 @@ export default function TrackerPage(){
     async function stopWebcam2() {
 
         cancelAnimationFrame(rafRef.current);
-        
+        finishRecording();
+
         if (streamRef.current) {
 
             // Stop all tracks of the webcam stream to turn off the webcam.
@@ -428,8 +476,12 @@ export default function TrackerPage(){
 
             await patchRatingandCategory(data.feedback, data.rating)
     
-            if (res.ok) {
-                console.log("Coach Operational");
+            // 401 (not signed in) and 429 (daily limit) won't change on a retry, so they end
+            // the session like a success; only coach/server errors offer "Try analysis again".
+            const retryWontHelp = res.status === 401 || res.status === 429;
+
+            if (res.ok || retryWontHelp) {
+                console.log(res.ok ? "Coach Operational" : `Coach unavailable (${res.status})`);
                 resetSession();
                 setTryAgain(false);
                 setAbleToSave(false);
@@ -606,6 +658,51 @@ export default function TrackerPage(){
                 </button>
             </div>
         </section>
+
+        {/* Dataset recorder: dev-only tool for collecting classifier training data */}
+        {SHOW_RECORDER && (
+            <section className="mx-auto w-full max-w-6xl px-6 pb-10">
+                <h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.2em] text-zinc-500">
+                    Dataset recorder <span className="text-zinc-600">· dev only</span>
+                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex flex-wrap gap-1 rounded-sm bg-zinc-900 p-1">
+                        {RECORDING_LABELS.map(({ key, name }) => (
+                            <button
+                                key={key}
+                                onClick={() => setRecordLabel(key)}
+                                disabled={isRecording}
+                                className={`rounded-sm px-4 py-2.5 text-sm font-semibold uppercase tracking-wider transition-colors ${
+                                    recordLabel === key
+                                        ? "bg-zinc-100 text-zinc-950"
+                                        : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                                } ${isRecording ? DISABLED : ""}`}
+                            >
+                                {name}
+                            </button>
+                        ))}
+                    </div>
+                    <button
+                        onClick={isRecording ? finishRecording : startRecording}
+                        disabled={!cameraOn}
+                        className={`${BUTTON} ${
+                            isRecording ? "bg-red-500 text-zinc-950 hover:bg-red-400" : "bg-zinc-800 text-zinc-100 hover:bg-zinc-700"
+                        } ${!cameraOn ? DISABLED : ""}`}
+                    >
+                        {isRecording ? "Stop and download" : "Record"}
+                    </button>
+                    <p className="text-sm text-zinc-400" role="status">
+                        {isRecording
+                            ? `Recording ${RECORDING_LABELS.find((l) => l.key === recordLabel)?.name}… ${recordedFrames} frames`
+                            : lastSavedFile
+                                ? `Saved: ${lastSavedFile}`
+                                : cameraOn
+                                    ? "Pick a label, then record a set."
+                                    : "Start a session to record."}
+                    </p>
+                </div>
+            </section>
+        )}
 
         {/* Camera + feedback: a full-width band, not floating cards */}
         <section className="w-full bg-zinc-900">
